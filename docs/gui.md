@@ -316,6 +316,12 @@ the line's text in the pull request's diff, with its replies and reactions; reso
 folded until you click their header. *Resolve on GitHub* (or *Unresolve*) appears on any thread
 GitHub lets you change.
 
+*Reply on GitHub* opens a box under any thread, yours or someone else's, on its line or in the
+panel. The reply goes out as you wrote it (Markdown) when you click *Reply* or press `Ctrl+Enter`;
+*Reply & resolve* sends it and then resolves the thread. When the agent has checked the thread,
+*Use agent's answer* puts what it found into the box for you to edit first. `Esc` closes the box
+and keeps what you typed.
+
 *GitHub · N open* in the toolbar (or `B`) opens a panel with every review thread on the pull
 request, your own included, ordered by file and line, and the conversation below them. Filter it by
 who started a thread (*me* first), by open, resolved or all, by what the agent said, or by text. A

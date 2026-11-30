@@ -446,9 +446,41 @@ func abs(n int) int {
 // ResolveGitHubThread resolves a review thread on GitHub, or opens it again, when the reader clicks
 // it. GitHub refuses it when they may not.
 func (r *Reviews) ResolveGitHubThread(thread string, resolved bool) (*GitHubPull, error) {
-	d, err := r.document(0)
+	d, pr, err := r.knownThread(thread)
 	if err != nil {
 		return nil, err
+	}
+	if err := pr.SetResolved(ghRun, d.Review.RepoDir(), thread, resolved); err != nil {
+		return nil, err
+	}
+	return r.GitHubThreads()
+}
+
+// ReplyGitHubThread posts the reader's reply at the end of a review thread on GitHub, and resolves the
+// thread after it when they asked for that too. A reply that went out stays out even when resolving
+// fails; the error says so.
+func (r *Reviews) ReplyGitHubThread(thread, body string, resolve bool) (*GitHubPull, error) {
+	d, pr, err := r.knownThread(thread)
+	if err != nil {
+		return nil, err
+	}
+	repo := d.Review.RepoDir()
+	if _, err := pr.Reply(ghRun, repo, thread, body); err != nil {
+		return nil, err
+	}
+	if resolve {
+		if err := pr.SetResolved(ghRun, repo, thread, true); err != nil {
+			return nil, fmt.Errorf("replied, but resolving failed: %w", err)
+		}
+	}
+	return r.GitHubThreads()
+}
+
+// knownThread checks the thread is one margin last read from GitHub for the open review.
+func (r *Reviews) knownThread(thread string) (*doc.Doc, *github.PR, error) {
+	d, err := r.document(0)
+	if err != nil {
+		return nil, nil, err
 	}
 	r.gh.mu.Lock()
 	pr, known := r.gh.pr, r.gh.threads[thread] != nil
@@ -457,10 +489,7 @@ func (r *Reviews) ResolveGitHubThread(thread string, resolved bool) (*GitHubPull
 	}
 	r.gh.mu.Unlock()
 	if pr == nil || !known {
-		return nil, errors.New("margin does not know that thread; pull from GitHub first")
+		return nil, nil, errors.New("margin does not know that thread; pull from GitHub first")
 	}
-	if err := pr.SetResolved(ghRun, d.Review.RepoDir(), thread, resolved); err != nil {
-		return nil, err
-	}
-	return r.GitHubThreads()
+	return d, pr, nil
 }

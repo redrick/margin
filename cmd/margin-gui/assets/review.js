@@ -1438,7 +1438,10 @@ function commentCard(c, opts = {}) {
     actions.append(del);
   }
   actions.append(localResolveAction(c), ...githubActions(c), ...resolveActions(c));
+  const reply = c.github ? replyParts(ghMine(c), c.id, threadKey(c), c) : null;
+  if (reply) actions.insertBefore(reply[0], actions.lastElementChild);
   card.append(actions);
+  if (reply) card.append(reply[1]);
   if (opts.jump) card.onclick = opts.jump;
   return threadDisclosure(card, c, "comment", opts);
 }
@@ -3827,39 +3830,147 @@ function githubThread(c) {
   return out;
 }
 
+// ghChange runs a change to a thread on GitHub and redraws with what GitHub has after it, keeping the
+// thread in view in the panel even when it no longer matches its filters.
+async function ghChange(t, key, call, { resolved = false, comment = null } = {}) {
+  const opened = state.opened;
+  const mode = state.view?.mode;
+  const request = threadsRequest;
+  const pull = await call();
+  if (state.opened !== opened) return false;
+  if (comment && resolved && localResolution(state.view.path, comment) === false) {
+    setLocalResolution(state.view.path, comment, undefined);
+  }
+  if (resolved) expandedDisclosures.delete(key);
+  ghUI.keep.add(t.id);
+  ghUI.focus = t.id;
+  if (state.view?.mode !== mode || request !== threadsRequest) {
+    loadThreads(opened);
+  } else {
+    state.ghPull = pull;
+    rerenderKeepScroll();
+    if (document.querySelector(".modal.gh-panel")) openGitHubPanel();
+    else disclosureSummary(key)?.focus({ preventScroll: true });
+  }
+  return true;
+}
+
 function resolveButton(t, what, key, comment) {
   if (!t || !(t.resolved ? t.canUnresolve : t.canResolve)) return null;
   const b = el(`<button class="na" title="${t.resolved ? "Open the thread on GitHub again" : "Resolve the thread on GitHub"}">${t.resolved ? "Unresolve on GitHub" : "Resolve on GitHub"}</button>`);
   b.onclick = async (e) => {
     e.stopPropagation();
     b.disabled = true;
-    const opened = state.opened;
-    const mode = state.view?.mode;
-    const request = threadsRequest;
     try {
-      const pull = await api("Reviews.ResolveGitHubThread", t.id, !t.resolved);
-      if (state.opened !== opened) return;
-      if (comment && !t.resolved && localResolution(state.view.path, comment) === false) {
-        setLocalResolution(state.view.path, comment, undefined);
-      }
-      expandedDisclosures.delete(key);
-      ghUI.keep.add(t.id);
-      ghUI.focus = t.id;
-      if (state.view?.mode !== mode || request !== threadsRequest) {
-        loadThreads(opened);
-      } else {
-        state.ghPull = pull;
-        rerenderKeepScroll();
-        if (document.querySelector(".modal.gh-panel")) openGitHubPanel();
-        else disclosureSummary(key)?.focus({ preventScroll: true });
-      }
-      toast(`${what} ${t.resolved ? "opened again" : "resolved"} on GitHub`);
+      const done = await ghChange(t, key, () => api("Reviews.ResolveGitHubThread", t.id, !t.resolved), { resolved: !t.resolved, comment });
+      if (done) toast(`${what} ${t.resolved ? "opened again" : "resolved"} on GitHub`);
     } catch (err) {
       b.disabled = false;
       toast(errText(err), true);
     }
   };
   return b;
+}
+
+// Replies being written to GitHub threads, by review and thread, so redraws keep what was typed.
+const ghReplyDrafts = new Map();
+
+// replyParts gives a thread's "Reply" button and the box the reply is written in; the box stays
+// empty until the reader starts a reply. Ctrl+Enter sends, Esc closes it (the text is kept).
+function replyParts(t, what, key, comment) {
+  if (!t || !state.gh) return null;
+  const dk = JSON.stringify([state.view?.path ?? "", t.id]);
+  const box = el(`<div class="gh-reply-box"></div>`);
+  box.onclick = (e) => e.stopPropagation();
+  const button = el(`<button class="na" title="Reply in this thread on GitHub">Reply on GitHub</button>`);
+  const draw = (focus = false) => {
+    box.replaceChildren();
+    const draft = ghReplyDrafts.get(dk);
+    button.classList.toggle("on", !!draft?.open);
+    if (!draft?.open) return;
+    const check = ghCheckOf(t);
+    const form = el(`<form class="ans-reply">
+      <textarea rows="3" aria-label="Reply on GitHub" placeholder="Your reply, as it will show on GitHub (Markdown). Ctrl+Enter sends, Esc closes."></textarea>
+      <div class="ans-bar">${check?.text ? `<button class="small" type="button" data-act="agent" title="Put what the agent found into the reply, to edit before sending">Use agent's answer</button>` : ""}
+      <span class="spacer"></span><button class="small" type="button" data-act="cancel">Cancel</button>
+      ${!t.resolved && t.canResolve ? `<button class="small" type="button" data-act="resolve" title="Send the reply, then resolve the thread">Reply &amp; resolve</button>` : ""}
+      <button class="small primary" type="submit">Reply</button></div></form>`);
+    const ta = form.querySelector("textarea");
+    const buttons = [...form.querySelectorAll("button")];
+    const update = () => {
+      ta.readOnly = draft.pending;
+      for (const b of buttons) b.disabled = draft.pending || (b.type === "submit" || b.dataset.act === "resolve" ? !draft.text.trim() : false);
+    };
+    ta.value = draft.text;
+    ta.oninput = () => {
+      draft.text = ta.value;
+      update();
+    };
+    const close = () => {
+      if (draft.pending) return;
+      draft.open = false;
+      if (!draft.text.trim()) ghReplyDrafts.delete(dk);
+      draw();
+      button.focus();
+    };
+    const send = async (resolve) => {
+      if (draft.pending || !draft.text.trim()) return;
+      draft.pending = true;
+      update();
+      try {
+        const done = await ghChange(t, key, () => api("Reviews.ReplyGitHubThread", t.id, draft.text, resolve), { resolved: resolve, comment });
+        ghReplyDrafts.delete(dk);
+        if (done) toast(`Replied to ${what} on GitHub${resolve ? " and resolved it" : ""}`);
+      } catch (err) {
+        draft.pending = false;
+        if (box.isConnected) update();
+        toast(errText(err), true);
+      }
+    };
+    form.querySelector('[data-act="cancel"]').onclick = close;
+    const agent = form.querySelector('[data-act="agent"]');
+    if (agent) {
+      agent.onclick = () => {
+        draft.text = (draft.text.trim() ? draft.text.trimEnd() + "\n\n" : "") + check.text.trim();
+        ta.value = draft.text;
+        update();
+        ta.focus();
+      };
+    }
+    const res = form.querySelector('[data-act="resolve"]');
+    if (res) res.onclick = () => send(true);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      send(false);
+    };
+    ta.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        send(false);
+      }
+    };
+    update();
+    box.append(form);
+    if (focus) {
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+  };
+  button.onclick = (e) => {
+    e.stopPropagation();
+    const draft = ghReplyDrafts.get(dk) ?? { text: "", pending: false };
+    draft.open = !draft.open;
+    if (!draft.open && !draft.text.trim()) ghReplyDrafts.delete(dk);
+    else ghReplyDrafts.set(dk, draft);
+    draw(draft.open);
+  };
+  draw();
+  return [button, box];
 }
 
 function resolveActions(c) {
@@ -3898,6 +4009,8 @@ function threadCard(t, opts = {}) {
   const key = `github:${t.id}`;
   const rb = resolveButton(t, "thread", key);
   if (rb) actions.append(rb);
+  const reply = replyParts(t, "the thread", key);
+  if (reply) actions.append(reply[0]);
   if (opts.jump && t.station) {
     const j = el(`<button class="na" title="Go to its line in the review">Go to line</button>`);
     j.onclick = (e) => {
@@ -3908,6 +4021,7 @@ function threadCard(t, opts = {}) {
     actions.append(j);
   }
   card.append(actions);
+  if (reply) card.append(reply[1]);
   if (t.resolved && !opts.static) return reviewDisclosure(card, key, `resolved GitHub thread by ${first.author || "ghost"}`);
   card.querySelector(".ck").onclick = (e) => {
     e.stopPropagation();
@@ -4172,6 +4286,8 @@ function ghPanelCard(t) {
   actions.append(go);
   const rb = resolveButton(t, "thread", `github:${t.id}`, own);
   if (rb) actions.append(rb);
+  const reply = replyParts(t, "the thread", `github:${t.id}`, own);
+  if (reply) actions.append(reply[0]);
   const ask = el(`<button class="na" title="Ask the agent whether this thread is really done, checking the code and the commits named in it">${ghCheckOf(t) ? "Ask agent again" : "Ask agent"}</button>`);
   ask.onclick = (e) => {
     e.stopPropagation();
@@ -4186,6 +4302,7 @@ function ghPanelCard(t) {
   };
   actions.append(open);
   main.append(actions);
+  if (reply) main.append(reply[1]);
   const side = card.querySelector(".gh-card-side");
   const check = ghCheckBox(t);
   if (check) side.append(check);

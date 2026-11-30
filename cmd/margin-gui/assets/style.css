@@ -998,6 +998,8 @@ button.linkish:hover { text-decoration: underline; }
 .gh-check-not-done { border-color: var(--issue); background: var(--bad-tint); }
 .gh-check-partly, .gh-check-unclear { border-color: var(--warn); }
 .gh-check-head { display: flex; align-items: center; gap: 6px; }
+.gh-reply-box:empty { display: none; }
+.gh-reply-box .ans-reply textarea { min-height: 70px; }
 .badge.gh-status-done { background: var(--good-tint); color: var(--good-fg); }
 .badge.gh-status-not-done { background: var(--bad-tint); color: var(--bad-fg); }
 .badge.gh-status-partly, .badge.gh-status-unclear { color: var(--warn-fg); border: 1px solid var(--warn); }
