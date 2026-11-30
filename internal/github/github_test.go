@@ -228,4 +228,14 @@ func TestThreads(t *testing.T) {
 	if q := calls[len(calls)-1].args; !strings.Contains(q[len(q)-1], "resolveReviewThread") || strings.Contains(q[len(q)-1], "unresolve") {
 		t.Fatalf("mutation %v", q)
 	}
+	run = fake(&calls, map[string]string{"api graphql -f id=T1 -f body=thanks": `{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"u60"}}}}`})
+	if got, err := pr.Reply(run, "/repo", "T1", " thanks\n"); err != nil || got.URL != "u60" {
+		t.Fatalf("reply %v %v", got, err)
+	}
+	if q := calls[len(calls)-1].args; !strings.Contains(q[len(q)-1], "addPullRequestReviewThreadReply") {
+		t.Fatalf("mutation %v", q)
+	}
+	if _, err := pr.Reply(run, "/repo", "T1", "  "); err == nil {
+		t.Fatal("sent an empty reply")
+	}
 }

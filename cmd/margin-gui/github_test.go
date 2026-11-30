@@ -43,6 +43,9 @@ func fakeGH(t *testing.T, repo, file string, otherLine int, posts *[]map[string]
 		case strings.HasPrefix(cmd, "api graphql -f owner="):
 			return []byte(`{"data":{"repository":{"pullRequest":{"comments":{"nodes":[{"url":"u","body":"looks fine","createdAt":"2026-01-02","author":{"login":"other"}}]},` +
 				`"reviews":{"nodes":[{"body":"","state":"COMMENTED","submittedAt":"2026-01-01"},{"body":"ok","state":"APPROVED","submittedAt":"2026-01-01"}]}}}}}`), nil
+		case strings.HasPrefix(cmd, "api graphql -f id=T9 -f body="):
+			*posts = append(*posts, map[string]any{"_to": "reply", "body": strings.TrimPrefix(args[5], "body=")})
+			return []byte(`{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/7#discussion_r50"}}}}`), nil
 		case strings.HasPrefix(cmd, "api graphql -f id=T9"):
 			*posts = append(*posts, map[string]any{"_to": "resolve"})
 			return []byte(`{}`), nil
@@ -150,7 +153,7 @@ func TestGitHubPosting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := pull.Mine["c2"]; !ok || v.Reactions[0].Content != "HEART" || !v.CanResolve || v.ID != "T9" {
+	if v, ok := pull.Mine["c2"]; !ok || v.Reactions[0].Content != "HEART" || !v.CanResolve || v.ID != "T9" || v.Comment != "c2" {
 		t.Fatalf("mine %+v", pull.Mine)
 	}
 	if len(pull.Threads) != 2 || pull.Threads[0].Station != "reserve" || pull.Threads[0].Line != p.Range.End+1 ||
@@ -165,5 +168,21 @@ func TestGitHubPosting(t *testing.T) {
 	}
 	if _, err := r.ResolveGitHubThread("T-unknown", true); err == nil {
 		t.Fatal("resolved a thread margin never read")
+	}
+
+	n := len(posts)
+	if _, err := r.ReplyGitHubThread("T9", "  fixed in abc123  ", false); err != nil || len(posts) != n+1 ||
+		posts[n]["_to"] != "reply" || posts[n]["body"] != "fixed in abc123" {
+		t.Fatalf("reply: %v %v", err, posts[n:])
+	}
+	if _, err := r.ReplyGitHubThread("T9", "done", true); err != nil || len(posts) != n+3 ||
+		posts[n+1]["_to"] != "reply" || posts[n+2]["_to"] != "resolve" {
+		t.Fatalf("reply and resolve: %v %v", err, posts[n:])
+	}
+	if _, err := r.ReplyGitHubThread("T9", "   ", false); err == nil {
+		t.Fatal("sent an empty reply")
+	}
+	if _, err := r.ReplyGitHubThread("T-unknown", "hi", false); err == nil {
+		t.Fatal("replied to a thread margin never read")
 	}
 }

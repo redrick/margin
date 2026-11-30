@@ -603,6 +603,35 @@ func (p *PR) SetResolved(run Runner, repo, threadID string, resolved bool) error
 	return err
 }
 
+// Reply adds the reader's comment to the end of a review thread and gives back the page GitHub made
+// for it.
+func (p *PR) Reply(run Runner, repo, threadID, body string) (*Posted, error) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return nil, errors.New("nothing to reply")
+	}
+	const q = `mutation($id: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { url } }
+}`
+	out, err := run(repo, nil, "api", "graphql", "-f", "id="+threadID, "-f", "body="+body, "-f", "query="+q)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Data struct {
+			AddPullRequestReviewThreadReply struct {
+				Comment struct {
+					URL string `json:"url"`
+				} `json:"comment"`
+			} `json:"addPullRequestReviewThreadReply"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		return nil, fmt.Errorf("GitHub took the reply, but its answer was unreadable: %w", err)
+	}
+	return &Posted{URL: res.Data.AddPullRequestReviewThreadReply.Comment.URL}, nil
+}
+
 // Post is something said on the pull request outside the code: a conversation comment, or the
 // text of a review with its decision (State: APPROVED, CHANGES_REQUESTED, COMMENTED…).
 type Post struct {
